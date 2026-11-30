@@ -1,8 +1,9 @@
 """Thin client for Instagram API with Instagram Login (Business Login + Content Publishing)."""
+import json
 import logging
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -10,11 +11,42 @@ from app.config import settings
 
 log = logging.getLogger("estorebuddy.instagram")
 
+# httpx logs every request URL at INFO level, and several Instagram calls put the
+# access token in the URL query string. Keep httpx quiet so tokens never reach logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 AUTH_URL = "https://www.instagram.com/oauth/authorize"
 TOKEN_URL = "https://api.instagram.com/oauth/access_token"
 GRAPH_URL = "https://graph.instagram.com"
 
 SCOPES = ["instagram_business_basic", "instagram_business_content_publish"]
+
+
+def _safe_response_body(response: httpx.Response, token: str) -> str:
+    """Keep response diagnostics useful without logging access tokens."""
+    encoded_token = quote(token, safe="")
+
+    def redact(value):
+        if isinstance(value, dict):
+            return {
+                key: "[REDACTED]" if "token" in key.lower() else redact(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [redact(item) for item in value]
+        if isinstance(value, str):
+            return value.replace(encoded_token, "[REDACTED]").replace(
+                token, "[REDACTED]"
+            )
+        return value
+
+    try:
+        return json.dumps(redact(response.json()), ensure_ascii=True)
+    except ValueError:
+        return response.text.replace(encoded_token, "[REDACTED]").replace(
+            token, "[REDACTED]"
+        )
 
 
 class InstagramError(Exception):
@@ -73,6 +105,47 @@ def to_long_lived(short_token: str) -> tuple[str, datetime]:
     body = r.json()
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=body["expires_in"])
     return body["access_token"], expires_at
+
+
+def refresh_long_lived(token: str) -> tuple[str, datetime]:
+    """Refresh a long-lived token and return its new expiry time."""
+    try:
+        r = httpx.get(
+            f"{GRAPH_URL}/refresh_access_token",
+            params={"grant_type": "ig_refresh_token", "access_token": token},
+            timeout=15,
+        )
+    except httpx.HTTPError as e:
+        log.error("Network error refreshing Instagram token (%s)", type(e).__name__)
+        raise InstagramError("Could not reach Instagram to refresh the connection.") from e
+
+    safe_body = _safe_response_body(r, token)
+    if not r.is_success:
+        log.error("Instagram token refresh error %s: %s", r.status_code, safe_body)
+        raise InstagramError("Instagram could not refresh the connection. Try again.")
+
+    try:
+        body = r.json()
+        new_token = body["access_token"]
+        expires_in = body["expires_in"]
+        if (
+            not isinstance(new_token, str)
+            or not new_token
+            or isinstance(expires_in, bool)
+            or not isinstance(expires_in, (int, float))
+            or expires_in <= 0
+        ):
+            raise ValueError("Invalid token refresh response")
+    except (ValueError, KeyError, TypeError):
+        log.error("Invalid Instagram token refresh response %s: %s", r.status_code, safe_body)
+        raise InstagramError("Instagram returned an invalid token refresh response.")
+
+    try:
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+    except (OverflowError, ValueError):
+        log.error("Invalid Instagram token refresh response %s: %s", r.status_code, safe_body)
+        raise InstagramError("Instagram returned an invalid token refresh response.")
+    return new_token, expires_at
 
 
 def get_profile(token: str) -> dict:
