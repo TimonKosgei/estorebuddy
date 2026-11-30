@@ -1,0 +1,150 @@
+"""Thin client for Instagram API with Instagram Login (Business Login + Content Publishing)."""
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+
+import httpx
+
+from app.config import settings
+
+log = logging.getLogger("estorebuddy.instagram")
+
+AUTH_URL = "https://www.instagram.com/oauth/authorize"
+TOKEN_URL = "https://api.instagram.com/oauth/access_token"
+GRAPH_URL = "https://graph.instagram.com"
+
+SCOPES = ["instagram_business_basic", "instagram_business_content_publish"]
+
+
+class InstagramError(Exception):
+    """A problem talking to Instagram, with a message that is safe to show the merchant."""
+
+
+def redirect_uri() -> str:
+    return f"{settings.public_base_url.rstrip('/')}/auth/instagram/callback"
+
+
+def build_authorize_url(state: str) -> str:
+    params = {
+        "client_id": settings.instagram_app_id,
+        "redirect_uri": redirect_uri(),
+        "response_type": "code",
+        "scope": ",".join(SCOPES),
+        "state": state,
+    }
+    return f"{AUTH_URL}?{urlencode(params, safe=',')}"
+
+
+# ---------------------------------------------------------------- login
+
+def exchange_code(code: str) -> tuple[str, str, str]:
+    """Authorization code -> (short_lived_token, ig_user_id, permissions)."""
+    r = httpx.post(
+        TOKEN_URL,
+        data={
+            "client_id": settings.instagram_app_id,
+            "client_secret": settings.instagram_app_secret,
+            "grant_type": "authorization_code",
+            "redirect_uri": redirect_uri(),
+            "code": code,
+        },
+        timeout=15,
+    )
+    r.raise_for_status()
+    body = r.json()
+    if "data" in body:
+        body = body["data"][0]
+    return body["access_token"], str(body["user_id"]), body.get("permissions", "")
+
+
+def to_long_lived(short_token: str) -> tuple[str, datetime]:
+    """Short-lived token -> (long_lived_token, expires_at). Valid ~60 days."""
+    r = httpx.get(
+        f"{GRAPH_URL}/access_token",
+        params={
+            "grant_type": "ig_exchange_token",
+            "client_secret": settings.instagram_app_secret,
+            "access_token": short_token,
+        },
+        timeout=15,
+    )
+    r.raise_for_status()
+    body = r.json()
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=body["expires_in"])
+    return body["access_token"], expires_at
+
+
+def get_profile(token: str) -> dict:
+    r = httpx.get(
+        f"{GRAPH_URL}/me",
+        params={"fields": "user_id,username,account_type", "access_token": token},
+        timeout=15,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+# ----------------------------------------------------------- publishing
+
+def _call(method: str, path: str, token: str, **kwargs) -> dict:
+    try:
+        r = httpx.request(
+            method,
+            f"{GRAPH_URL}/{path}",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=30,
+            **kwargs,
+        )
+    except httpx.HTTPError as e:
+        log.error("Network error calling Instagram %s: %s", path, e)
+        raise InstagramError("Could not reach Instagram. Try again in a moment.") from e
+
+    if not r.is_success:
+        log.error("Instagram error %s on %s: %s", r.status_code, path, r.text)
+        try:
+            err = r.json().get("error", {})
+            msg = err.get("error_user_msg") or err.get("message") or "Request rejected."
+        except ValueError:
+            msg = "Request rejected."
+        raise InstagramError(f"Instagram said: {msg}")
+    return r.json()
+
+
+def create_image_container(ig_id: str, token: str, image_url: str, caption: str) -> str:
+    """Step 1: tell Instagram to fetch the image and prepare a post. Returns the container ID."""
+    body = _call("POST", f"{ig_id}/media", token, json={"image_url": image_url, "caption": caption})
+    return body["id"]
+
+
+def wait_until_ready(container_id: str, token: str, tries: int = 15, delay: float = 2.0) -> None:
+    """Step 2: poll the container until Instagram has finished processing it."""
+    for _ in range(tries):
+        try:
+            status = _call("GET", container_id, token, params={"fields": "status_code"})
+        except InstagramError:
+            # Status check failed; try publishing anyway and let Instagram say if it's not ready.
+            return
+        code = status.get("status_code")
+        if code in ("FINISHED", "PUBLISHED"):
+            return
+        if code in ("ERROR", "EXPIRED"):
+            raise InstagramError(
+                f"Instagram could not process the image (status {code}). "
+                "Check that it is a JPEG with a normal photo shape."
+            )
+        time.sleep(delay)
+    raise InstagramError("Instagram took too long to process the image. Try again.")
+
+
+def publish_container(ig_id: str, token: str, container_id: str) -> str:
+    """Step 3: publish the prepared container. Returns the Instagram media ID."""
+    body = _call("POST", f"{ig_id}/media_publish", token, json={"creation_id": container_id})
+    return body["id"]
+
+
+def get_permalink(media_id: str, token: str) -> str | None:
+    try:
+        return _call("GET", media_id, token, params={"fields": "permalink"}).get("permalink")
+    except InstagramError:
+        return None
