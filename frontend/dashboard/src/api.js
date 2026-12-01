@@ -36,12 +36,23 @@ export const listProducts = () => fetch('/api/products').then(parse)
 export const createProduct = (product) => sendJson('POST', '/api/products', product)
 export const updateVariant = (id, changes) => sendJson('PATCH', `/api/variants/${id}`, changes)
 
-export const listPosts = () => fetch('/api/posts').then(parse)
+export const listPosts = ({ start, end } = {}) => {
+  const params = new URLSearchParams()
+  if (start) params.set('start', start)
+  if (end) params.set('end', end)
+  const query = params.toString()
+  return fetch(`/api/posts${query ? `?${query}` : ''}`).then(parse)
+}
 
-export async function createPost(file, caption, productId) {
+export async function createPost(file, caption, productId, scheduledFor) {
   const form = new FormData()
   form.append('image', file)
   form.append('caption', caption)
   if (productId) form.append('product_id', productId)
+  if (scheduledFor) form.append('scheduled_for', scheduledFor)
   return parse(await fetch('/api/posts', { method: 'POST', body: form }))
+}
+
+export async function cancelPost(id) {
+  return parse(await fetch(`/api/posts/${encodeURIComponent(id)}/cancel`, { method: 'POST' }))
 }

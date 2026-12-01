@@ -13,7 +13,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -135,8 +135,39 @@ class PublishedMedia(Base):
     caption: Mapped[str] = mapped_column(Text, default="")
     image_filename: Mapped[str] = mapped_column(String(100))
     permalink: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String(20))  # PUBLISHED | FAILED
+    status: Mapped[str] = mapped_column(
+        String(20)
+    )  # SCHEDULED | PUBLISHING | PUBLISHED | FAILED | CANCELLED
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    scheduled_for: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     product: Mapped[Product | None] = relationship()
+
+
+class WebhookEvent(Base):
+    """A received Instagram webhook item, stored for deduplication and later processing."""
+
+    __tablename__ = "webhook_events"
+
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    dedup_key: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    object_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    field: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    ig_account_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # raw_payload contains customer comment text, personal data under Kenya's Data Protection Act.
+    # Purge it on a schedule before real merchants use this.
+    raw_payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="RECEIVED"
+    )  # RECEIVED | PROCESSED | IGNORED | FAILED
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

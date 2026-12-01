@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import Inventory from './Inventory'
 import Posts from './Posts'
+import ContentCalendar from './ContentCalendar'
 
 const PAGES = [
   { id: 'overview', label: 'Overview' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'posts', label: 'Posts' },
+  { id: 'calendar', label: 'Content calendar' },
 ]
-const SOON = ['Content calendar']
 
 function daysLeft(iso) {
   return Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000)
@@ -41,12 +42,6 @@ export default function Shell({ me, onLogout }) {
             >
               {p.label}
             </button>
-          ))}
-          {SOON.map((label) => (
-            <span key={label} className="flex items-center justify-between rounded-lg px-3 py-2 text-sm text-white/45">
-              {label}
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs">Soon</span>
-            </span>
           ))}
         </nav>
       </aside>
@@ -89,6 +84,7 @@ export default function Shell({ me, onLogout }) {
           {page === 'overview' && <Overview me={me} goTo={setPage} />}
           {page === 'inventory' && <Inventory />}
           {page === 'posts' && <Posts />}
+          {page === 'calendar' && <ContentCalendar />}
         </main>
       </div>
     </div>

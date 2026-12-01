@@ -3,7 +3,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import settings
-from app.routers import auth, inventory, posts, session
+from app.routers import auth, inventory, posts, session, webhooks
 from app.storage import UPLOAD_DIR
 
 # Tables are created by Alembic migrations now (alembic upgrade head), not at startup.
@@ -22,6 +22,7 @@ app.include_router(auth.router)
 app.include_router(session.router)
 app.include_router(inventory.router)
 app.include_router(posts.router)
+app.include_router(webhooks.router)
 
 # Public on purpose: Instagram downloads the image from here when we publish.
 app.mount("/media", StaticFiles(directory=UPLOAD_DIR), name="media")

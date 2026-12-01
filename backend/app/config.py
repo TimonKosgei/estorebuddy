@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     token_encryption_key: str
     state_secret: str
     session_secret: str | None = None  # falls back to state_secret if not set
+    meta_app_secret: str | None = None
+    webhook_verify_token: str | None = None
 
 
 settings = Settings()

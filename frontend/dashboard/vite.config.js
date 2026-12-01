@@ -16,6 +16,7 @@ export default defineConfig({
       '/auth': backend,
       '/health': backend,
       '/media': backend, // uploaded photos (Instagram fetches these through ngrok)
+      '/webhooks': backend,
     },
   },
 })

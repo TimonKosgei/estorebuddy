@@ -4,6 +4,7 @@ import logging
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from app.db import SessionLocal
+from app.jobs.publish_due import publish_due_posts
 from app.jobs.token_refresh import refresh_expiring_tokens
 
 log = logging.getLogger("estorebuddy.worker")
@@ -17,6 +18,18 @@ def run_token_refresh() -> None:
         log.info("Instagram token refresh summary: %s", summary)
     except Exception as e:
         log.error("Instagram token refresh job failed (%s).", type(e).__name__)
+    finally:
+        db.close()
+
+
+def run_publish_due() -> None:
+    """Publish due posts with a dedicated database session."""
+    db = SessionLocal()
+    try:
+        summary = publish_due_posts(db)
+        log.info("Due post publishing summary: %s", summary)
+    except Exception as e:
+        log.error("Due post publishing job failed (%s).", type(e).__name__)
     finally:
         db.close()
 
@@ -37,6 +50,15 @@ def main() -> None:
         max_instances=1,
         coalesce=True,
         misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        run_publish_due,
+        trigger="interval",
+        minutes=1,
+        id="publish_due_posts",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=60,
     )
 
     log.info("Running initial Instagram token refresh.")

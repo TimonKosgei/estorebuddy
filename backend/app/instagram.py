@@ -20,7 +20,13 @@ AUTH_URL = "https://www.instagram.com/oauth/authorize"
 TOKEN_URL = "https://api.instagram.com/oauth/access_token"
 GRAPH_URL = "https://graph.instagram.com"
 
-SCOPES = ["instagram_business_basic", "instagram_business_content_publish"]
+# Merchants must reconnect once to grant the comments and messages permissions.
+SCOPES = [
+    "instagram_business_basic",
+    "instagram_business_content_publish",
+    "instagram_business_manage_comments",
+    "instagram_business_manage_messages",
+]
 
 
 def _safe_response_body(response: httpx.Response, token: str) -> str:
@@ -221,3 +227,30 @@ def get_permalink(media_id: str, token: str) -> str | None:
         return _call("GET", media_id, token, params={"fields": "permalink"}).get("permalink")
     except InstagramError:
         return None
+
+
+def subscribe_account(ig_id: str, token: str, fields: str = "comments,messages") -> dict:
+    """Subscribe an Instagram account to webhook fields without logging its token or URL."""
+    try:
+        response = httpx.post(
+            f"{GRAPH_URL}/{ig_id}/subscribed_apps",
+            params={"subscribed_fields": fields, "access_token": token},
+            timeout=30,
+        )
+    except httpx.HTTPError as e:
+        log.error("Network error subscribing Instagram webhook fields (%s)", type(e).__name__)
+        raise InstagramError("Could not reach Instagram to subscribe webhook fields.") from e
+
+    if not response.is_success:
+        log.error("Instagram webhook subscription failed (status %s)", response.status_code)
+        raise InstagramError("Instagram could not subscribe this account to webhook fields.")
+
+    try:
+        body = response.json()
+    except ValueError as e:
+        log.error("Invalid Instagram webhook subscription response (status %s)", response.status_code)
+        raise InstagramError("Instagram returned an invalid webhook subscription response.") from e
+    if not isinstance(body, dict):
+        log.error("Invalid Instagram webhook subscription response (status %s)", response.status_code)
+        raise InstagramError("Instagram returned an invalid webhook subscription response.")
+    return body
