@@ -2,9 +2,11 @@ import { useState } from 'react'
 import Inventory from './Inventory'
 import Posts from './Posts'
 import ContentCalendar from './ContentCalendar'
+import Inbox from './Inbox'
 
 const PAGES = [
   { id: 'overview', label: 'Overview' },
+  { id: 'inbox', label: 'Instagram inbox' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'posts', label: 'Posts' },
   { id: 'calendar', label: 'Content calendar' },
@@ -66,13 +68,13 @@ export default function Shell({ me, onLogout }) {
             </div>
           </div>
 
-          <nav className="flex gap-1 border-t border-line px-3 md:hidden" aria-label="Main">
+          <nav className="flex gap-1 overflow-x-auto border-t border-line px-3 md:hidden" aria-label="Main">
             {PAGES.map((p) => (
               <button
                 key={p.id}
                 onClick={() => setPage(p.id)}
                 aria-current={page === p.id ? 'page' : undefined}
-                className={`px-3 py-2.5 text-sm ${page === p.id ? 'border-b-2 border-navy font-medium' : 'text-muted'}`}
+                className={`whitespace-nowrap px-3 py-2.5 text-sm ${page === p.id ? 'border-b-2 border-navy font-medium' : 'text-muted'}`}
               >
                 {p.label}
               </button>
@@ -80,8 +82,9 @@ export default function Shell({ me, onLogout }) {
           </nav>
         </header>
 
-        <main className="mx-auto max-w-3xl px-5 py-8 md:px-8">
+        <main className={page === 'inbox' ? 'px-3 py-4 md:px-6' : 'mx-auto max-w-3xl px-5 py-8 md:px-8'}>
           {page === 'overview' && <Overview me={me} goTo={setPage} />}
+          {page === 'inbox' && <Inbox />}
           {page === 'inventory' && <Inventory />}
           {page === 'posts' && <Posts />}
           {page === 'calendar' && <ContentCalendar />}

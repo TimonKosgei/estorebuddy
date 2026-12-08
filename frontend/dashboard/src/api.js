@@ -35,6 +35,12 @@ export async function logout() {
 export const listProducts = () => fetch('/api/products').then(parse)
 export const createProduct = (product) => sendJson('POST', '/api/products', product)
 export const updateVariant = (id, changes) => sendJson('PATCH', `/api/variants/${id}`, changes)
+export const listInboxComments = () => fetch('/api/inbox/comments').then(parse)
+export const listInboxConversations = () => fetch('/api/inbox/conversations').then(parse)
+export const listInboxMessages = (id) =>
+  fetch(`/api/inbox/conversations/${encodeURIComponent(id)}/messages`).then(parse)
+export const sendInboxMessage = (id, text) =>
+  sendJson('POST', `/api/inbox/conversations/${encodeURIComponent(id)}/messages`, { text })
 
 export const listPosts = ({ start, end } = {}) => {
   const params = new URLSearchParams()

@@ -131,7 +131,7 @@ class PublishedMedia(Base):
     product_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("products.product_id"), nullable=True
     )
-    platform_media_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    platform_media_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     caption: Mapped[str] = mapped_column(Text, default="")
     image_filename: Mapped[str] = mapped_column(String(100))
     permalink: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -150,6 +150,61 @@ class PublishedMedia(Base):
     product: Mapped[Product | None] = relationship()
 
 
+class InstagramConversation(Base):
+    __tablename__ = "instagram_conversations"
+    __table_args__ = (
+        UniqueConstraint(
+            "account_id",
+            "customer_id",
+            name="uq_instagram_conversations_account_customer",
+        ),
+    )
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    merchant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("merchants.merchant_id"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("social_accounts.account_id"), index=True
+    )
+    customer_id: Mapped[str] = mapped_column(String(64))
+    last_message_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_message_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    last_inbound_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    messages: Mapped[list["InstagramMessage"]] = relationship(
+        back_populates="conversation",
+        order_by="InstagramMessage.sent_at",
+        cascade="all, delete-orphan",
+    )
+
+
+class InstagramMessage(Base):
+    __tablename__ = "instagram_messages"
+    __table_args__ = (
+        UniqueConstraint("platform_message_id", name="uq_instagram_messages_platform_id"),
+    )
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instagram_conversations.conversation_id"), index=True
+    )
+    platform_message_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    direction: Mapped[str] = mapped_column(String(10))  # INBOUND | OUTBOUND
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attachment_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+    conversation: Mapped[InstagramConversation] = relationship(back_populates="messages")
+
+
 class WebhookEvent(Base):
     """A received Instagram webhook item, stored for deduplication and later processing."""
 
@@ -162,12 +217,23 @@ class WebhookEvent(Base):
     object_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
     field: Mapped[str | None] = mapped_column(String(40), nullable=True)
     ig_account_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    # raw_payload contains customer comment text, personal data under Kenya's Data Protection Act.
-    # Purge it on a schedule before real merchants use this.
+    merchant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("merchants.merchant_id"), nullable=True, index=True
+    )
+    published_media_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("published_media.media_id"), nullable=True, index=True
+    )
+    # Webhook payloads, comments, DMs, and replies contain customer personal data.
+    # Purge these fields on a schedule before real merchants use this.
     raw_payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
     status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="RECEIVED"
-    )  # RECEIVED | PROCESSED | IGNORED | FAILED
+        String(20), nullable=False, default="RECEIVED", index=True
+    )  # RECEIVED | PROCESSING | PROCESSED | IGNORED | FAILED
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    instagram_reply_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    processing_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

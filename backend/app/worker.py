@@ -5,6 +5,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 
 from app.db import SessionLocal
 from app.jobs.publish_due import publish_due_posts
+from app.jobs.process_webhooks import process_received_webhooks
 from app.jobs.token_refresh import refresh_expiring_tokens
 
 log = logging.getLogger("estorebuddy.worker")
@@ -30,6 +31,18 @@ def run_publish_due() -> None:
         log.info("Due post publishing summary: %s", summary)
     except Exception as e:
         log.error("Due post publishing job failed (%s).", type(e).__name__)
+    finally:
+        db.close()
+
+
+def run_process_webhooks() -> None:
+    """Generate and post replies for received Instagram comment events."""
+    db = SessionLocal()
+    try:
+        summary = process_received_webhooks(db)
+        log.info("Instagram comment reply summary: %s", summary)
+    except Exception as e:
+        log.error("Instagram comment reply job failed (%s).", type(e).__name__)
     finally:
         db.close()
 
@@ -60,10 +73,22 @@ def main() -> None:
         coalesce=True,
         misfire_grace_time=60,
     )
+    scheduler.add_job(
+        run_process_webhooks,
+        trigger="interval",
+        seconds=15,
+        id="process_instagram_webhooks",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=60,
+    )
 
     log.info("Running initial Instagram token refresh.")
     run_token_refresh()
-    log.info("Worker started; next daily token refresh is scheduled for 03:00 Africa/Nairobi.")
+    log.info(
+        "Worker started; token refresh is daily at 03:00 Africa/Nairobi, "
+        "due posts run every minute, and webhook replies run every 15 seconds."
+    )
     scheduler.start()
 
 

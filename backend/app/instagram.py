@@ -254,3 +254,74 @@ def subscribe_account(ig_id: str, token: str, fields: str = "comments,messages")
         log.error("Invalid Instagram webhook subscription response (status %s)", response.status_code)
         raise InstagramError("Instagram returned an invalid webhook subscription response.")
     return body
+
+
+def reply_to_comment(comment_id: str, token: str, message: str) -> str:
+    """Reply publicly to an Instagram comment and return the new comment ID."""
+    try:
+        response = httpx.post(
+            f"{GRAPH_URL}/{quote(comment_id, safe='')}/replies",
+            headers={"Authorization": f"Bearer {token}"},
+            data={"message": message},
+            timeout=30,
+        )
+    except httpx.HTTPError as e:
+        log.error("Network error replying to Instagram comment (%s)", type(e).__name__)
+        raise InstagramError("Could not confirm the Instagram reply status.") from e
+
+    if not response.is_success:
+        log.error("Instagram comment reply failed (status %s)", response.status_code)
+        raise InstagramError("Instagram did not accept the comment reply.")
+
+    try:
+        body = response.json()
+    except ValueError as e:
+        log.error("Invalid Instagram comment reply response (status %s)", response.status_code)
+        raise InstagramError("Instagram returned an invalid comment reply response.") from e
+
+    reply_id = body.get("id") if isinstance(body, dict) else None
+    if not isinstance(reply_id, str) or not reply_id:
+        log.error("Invalid Instagram comment reply response (status %s)", response.status_code)
+        raise InstagramError("Instagram returned an invalid comment reply response.")
+    return reply_id
+
+
+def send_direct_message(
+    ig_account_id: str, customer_id: str, token: str, message: str
+) -> str:
+    """Send a text DM and return Instagram's message ID."""
+    if len(message.encode("utf-8")) > 1000:
+        raise InstagramError("Instagram messages must be 1000 UTF-8 bytes or fewer.")
+
+    try:
+        response = httpx.post(
+            f"{GRAPH_URL}/{quote(ig_account_id, safe='')}/messages",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"recipient": {"id": customer_id}, "message": {"text": message}},
+            timeout=30,
+        )
+    except httpx.HTTPError as error:
+        log.error("Network error sending Instagram DM (%s)", type(error).__name__)
+        raise InstagramError(
+            "Could not confirm whether Instagram sent this message. Check the conversation before retrying."
+        ) from error
+
+    if not response.is_success:
+        log.error("Instagram direct message failed (status %s)", response.status_code)
+        raise InstagramError("Instagram did not accept the message. Check the reply window and connection.")
+
+    try:
+        body = response.json()
+    except ValueError as error:
+        log.error("Invalid Instagram direct message response (status %s)", response.status_code)
+        raise InstagramError(
+            "Instagram may have sent the message, but its response could not be confirmed. Check the conversation before retrying."
+        ) from error
+
+    message_id = body.get("message_id") if isinstance(body, dict) else None
+    if not isinstance(message_id, str) or not message_id:
+        log.error("Instagram direct message response had no message ID (status %s)", response.status_code)
+        raise InstagramError(
+            "Instagram may have sent the message, but its response could not be confirmed. Check the conversation before retrying."
+        )
+    return message_id
